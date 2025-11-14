@@ -1,0 +1,262 @@
+import numpy as np
+from pycrash import Impact, Vehicle
+
+class CustomCrashScenarioGenerator:
+    def __init__(self):
+        self.default_params = {
+            'vehicle_count_range': (2, 6),        # 车辆数量范围
+            'mass_range_kg': (1000, 2000),       # 车辆质量范围 (kg)
+            'vx_initial_range_mps': (0, 20),     # 初始速度范围 (m/s)
+            'vy_initial_range_mps': (-2, 2),     # 初始横向速度范围 (m/s)
+            'head_angle_range': (0, 360),        # 初始航向角范围 (deg)
+            'impact_type': 'IMPC',                # 碰撞类型
+            'impc_mu_range': (0.1, 0.5),          # 碰撞摩擦系数范围
+            'impc_cor_range': (0.05, 0.3),        # 碰撞恢复系数范围
+            'mu_max_range': (0.5, 0.8),           # 路面摩擦系数范围
+            'dt_motion_range': (0.005, 0.01),     # 时间步长范围
+            'end_time': 1.0,                      # 仿真结束时间
+            'min_distance': 10                    # 初始最小距离 (ft)
+        }
+
+    def generate_scenario(self, seed=None):
+        """
+        生成随机碰撞场景
+        :param seed: 随机种子
+        :return: 场景参数
+        """
+        if seed is not None:
+            np.random.seed(seed)
+
+        # 随机生成车辆数量
+        vehicle_count = np.random.randint(*self.default_params['vehicle_count_range'])
+
+        # 随机生成车辆参数
+        vehicle_list = []
+        for i in range(vehicle_count):
+            # 质量 (kg)
+            mass_kg = np.random.uniform(*self.default_params['mass_range_kg'])
+            # 速度 (m/s)
+            vx_initial_mps = np.random.uniform(*self.default_params['vx_initial_range_mps'])
+            vy_initial_mps = np.random.uniform(*self.default_params['vy_initial_range_mps'])
+            # 航向角 (deg)
+            head_angle = np.random.uniform(*self.default_params['head_angle_range'])
+
+            # 创建车辆对象
+            veh = Vehicle(name=f'Vehicle_{i+1}')
+            veh.weight = mass_kg * 2.20462  # 转换为lb
+            veh.vx_initial = vx_initial_mps * 2.23694  # 转换为fps
+            veh.vy_initial = vy_initial_mps * 2.23694  # 转换为fps
+            veh.head_angle = head_angle
+
+            # 设置车辆尺寸
+            veh.length = 18  # ft
+            veh.width = 6  # ft
+
+            # 设置车辆惯性
+            veh.izz = 1000  # lb-ft-s²
+
+            vehicle_list.append(veh)
+
+        # 随机生成仿真默认参数
+        sim_defaults = {
+            'dt_motion': np.random.uniform(*self.default_params['dt_motion_range']),
+            'end_time': self.default_params['end_time'],
+            'mu_max': np.random.uniform(*self.default_params['mu_max_range'])
+        }
+
+        return {
+            'vehicle_count': vehicle_count,
+            'vehicle_list': vehicle_list,
+            'sim_defaults': sim_defaults
+        }
+
+    def run_simulation(self, scenario):
+        """
+        运行仿真
+        :param scenario: 场景参数
+        :return: 仿真结果
+        """
+        try:
+            print(f"Running simulation with {len(scenario['vehicle_list'])} vehicles...")
+            
+            # 创建Impact对象
+            impact = Impact(
+                name='test_impact',
+                endTime=scenario['sim_defaults']['end_time'],
+                impact_type='IMPC',
+                vehicle_list=scenario['vehicle_list'],
+                impact_order=[[0, 1]],  # 简单的两车碰撞
+                impc_inputs={0: {'vehicle_mu': np.random.uniform(*self.default_params['impc_mu_range']), 'cor': np.random.uniform(*self.default_params['impc_cor_range'])}},
+                user_sim_defaults={'dt_motion': scenario['sim_defaults']['dt_motion'], 'mu_max': scenario['sim_defaults']['mu_max']}
+            )
+
+            # 运行仿真
+            impact.simulate(show_results=False)
+            print("Simulation completed successfully!")
+            return impact
+        except Exception as e:
+            print(f"Simulation failed: {e}")
+            return None
+
+    def calculate_momentum(self, impact, time_step=0):
+        """
+        计算总动量
+        :param impact: 仿真结果
+        :param time_step: 时间步长
+        :return: 总动量
+        """
+        total_momentum = np.array([0.0, 0.0, 0.0])  # [Px, Py, Pz]
+        for veh in impact.vehicles:
+            # 转换质量单位：lb -> slug
+            mass = veh.weight / 32.2
+            vx = veh.model['vx'][time_step]
+            vy = veh.model['vy'][time_step]
+            px = mass * vx
+            py = mass * vy
+            pz = 0.0  # 2D仿真，假设没有z轴动量
+            total_momentum += np.array([px, py, pz])
+        return total_momentum
+
+    def calculate_energy(self, impact, time_step=0):
+        """
+        计算总能量
+        :param impact: 仿真结果
+        :param time_step: 时间步长
+        :return: 总能量
+        """
+        total_energy = 0.0
+        for veh in impact.vehicles:
+            # 转换质量单位：lb -> slug
+            mass = veh.weight / 32.2
+            vx = veh.model['vx'][time_step]
+            vy = veh.model['vy'][time_step]
+            omega = veh.model['oz_rad'][time_step]
+            ke_trans = 0.5 * mass * (vx**2 + vy**2)
+            ke_rot = 0.5 * veh.izz * omega**2
+            total_energy += ke_trans + ke_rot
+        return total_energy
+
+    def check_consistency(self, impact, post_impact_time=0.01):
+        """
+        检查物理一致性
+        :param impact: 仿真结果
+        :param post_impact_time: 碰撞后时间步长
+        :return: (success, result)
+        """
+        try:
+            # 获取碰撞后时间步长索引
+            dt = impact.sim_defaults['dt_motion']
+            post_time_index = int(post_impact_time / dt)
+            max_time_steps = len(impact.vehicles[0].model['vx'])
+            post_time_index = min(post_time_index, max_time_steps - 1)
+
+            # 计算动量
+            pre_momentum = self.calculate_momentum(impact, time_step=0)
+            post_momentum = self.calculate_momentum(impact, time_step=post_time_index)
+
+            # 计算能量
+            pre_energy = self.calculate_energy(impact, time_step=0)
+            post_energy = self.calculate_energy(impact, time_step=post_time_index)
+
+            # 计算动量误差 (允许误差1%)
+            pre_mag = np.linalg.norm(pre_momentum)
+            post_mag = np.linalg.norm(post_momentum)
+            momentum_error = 0.0
+            if pre_mag > 0:
+                momentum_error = abs((post_mag - pre_mag) / pre_mag) * 100
+            momentum_ok = momentum_error < 1.0
+
+            # 计算能量损失 (允许误差5%)
+            energy_error = 0.0
+            if pre_energy > 0:
+                energy_error = abs((post_energy - pre_energy) / pre_energy) * 100
+            energy_ok = energy_error < 5.0
+
+            # 检查是否满足守恒条件
+            consistent = momentum_ok and energy_ok
+
+            result = {
+                'consistent': consistent,
+                'momentum_error': momentum_error,
+                'energy_error': energy_error,
+                'pre_momentum': pre_momentum,
+                'post_momentum': post_momentum,
+                'pre_energy': pre_energy,
+                'post_energy': post_energy
+            }
+
+            return True, result
+
+        except Exception as e:
+            print(f"Consistency check failed: {e}")
+            return False, {'consistent': False, 'error': str(e)}
+
+    def run_batch(self, n_cases=50, seed=None):
+        """
+        运行批量测试
+        :param n_cases: 测试用例数量
+        :param seed: 随机种子
+        :return: 测试结果
+        """
+        passed_cases = 0
+        failed_cases = []
+
+        for i in range(n_cases):
+            current_seed = seed + i if seed is not None else None
+            print(f"\n=== Running case {i+1}/{n_cases}, seed={current_seed} ===")
+
+            # 生成场景
+            scenario = self.generate_scenario(seed=current_seed)
+
+            # 运行仿真
+            impact = self.run_simulation(scenario)
+
+            # 检查一致性
+            if impact is not None:
+                success, result = self.check_consistency(impact)
+
+                if success and result.get('consistent', False):
+                    passed_cases += 1
+                    print("✓ Case passed")
+                else:
+                    print("✗ Case failed")
+                    # 记录失败案例
+                    failed_case = {
+                        'seed': current_seed,
+                        'scenario': scenario,
+                        'result': result
+                    }
+                    failed_cases.append(failed_case)
+
+        return {
+            'total_cases': n_cases,
+            'passed_cases': passed_cases,
+            'failed_cases': failed_cases,
+            'failed_cases_count': len(failed_cases),
+            'pass_rate': (passed_cases / n_cases) * 100
+        }
+
+if __name__ == "__main__":
+    # 创建场景生成器
+    generator = CustomCrashScenarioGenerator()
+
+    # 运行2个测试用例
+    print("Running 2 test cases...")
+    results = generator.run_batch(n_cases=2, seed=42)
+
+    # 打印结果
+    print(f"\n=== Batch Test Results ===")
+    print(f"Total cases: {results['total_cases']}")
+    print(f"Passed: {results['passed_cases']}")
+    print(f"Failed: {results['failed_cases_count']}")
+    print(f"Pass rate: {results['pass_rate']:.2f}%")
+
+    # 打印失败案例
+    if results['failed_cases_count'] > 0:
+        print(f"\n=== Failed Cases ===")
+        for i, failed_case in enumerate(results['failed_cases']):
+            print(f"\nCase {i+1}")
+            print(f"Seed: {failed_case['seed']}")
+            print(f"Momentum Error: {failed_case['result'].get('momentum_error', 'N/A')}%")
+            print(f"Energy Error: {failed_case['result'].get('energy_error', 'N/A')}%")
+            print(f"Error: {failed_case['result'].get('error', 'N/A')}")

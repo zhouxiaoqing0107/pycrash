@@ -1,0 +1,396 @@
+import random
+import numpy as np
+from pycrash.vehicle import Vehicle
+from pycrash.impact_main import Impact
+import pandas as pd
+
+
+def generate_vehicle_params():
+    """
+    生成随机车辆参数
+    :return: 包含车辆参数的字典
+    """
+    mass_kg = random.uniform(1000, 2000)
+    mass_lb = mass_kg * 2.20462  # 转换为磅
+    
+    speed_mps = random.uniform(0, 30)
+    speed_mph = speed_mps * 2.23694  # 转换为mph
+    
+    angle_deg = random.uniform(0, 360)
+    
+    # 假设一些默认车辆尺寸参数
+    # 这些值是基于常见车辆的合理估计
+    return {
+        "name": f"Vehicle_{random.randint(1000, 9999)}",
+        "mass_kg": mass_kg,
+        "weight": mass_lb,
+        "vx_initial": speed_mph,  # 初始速度 mph
+        "vy_initial": 0.0,  # 初始横向速度
+        "omega_z": 0.0,  # 初始角速度
+        "head_angle": angle_deg,  # 运动角度
+        "width": 6.0,  # 宽度 ft
+        "length": 15.0,  # 长度 ft
+        "hcg": 2.0,  # 重心高度 ft
+        "lcgf": 6.0,  # 前轴到重心距离 ft
+        "lcgr": 4.0,  # 后轴到重心距离 ft
+        "wb": 10.0,  # 轴距 ft
+        "track": 5.0,  # 轮距 ft
+        "f_hang": 3.0,  # 前悬 ft
+        "r_hang": 2.0,  # 后悬 ft
+        "tire_d": 2.0,  # 轮胎直径 ft
+        "tire_w": 0.8,  # 轮胎宽度 ft
+        "izz": mass_lb * 10.0,  # 转动惯量 lb-ft²
+        "fwd": True,  # 前轮驱动
+        "rwd": False,
+        "awd": False,
+        "A": 1.0,  # 碰撞参数
+        "B": 1.0,
+        "k": 1000.0,  # 刚度
+        "L": 10.0,  # 损坏长度
+        "c": 0.0,  # 初始压溃深度
+        "init_x_pos": random.uniform(-50, 50),  # 初始x位置
+        "init_y_pos": random.uniform(-50, 50)   # 初始y位置
+    }
+
+
+def create_vehicle(params):
+    """
+    创建Vehicle对象
+    :param params: 车辆参数字典
+    :return: Vehicle对象
+    """
+    veh = Vehicle(params["name"], {
+        "weight": params["weight"],
+        "vx_initial": params["vx_initial"],
+        "vy_initial": params["vy_initial"],
+        "omega_z": params["omega_z"],
+        "head_angle": params["head_angle"],
+        "width": params["width"],
+        "length": params["length"],
+        "hcg": params["hcg"],
+        "lcgf": params["lcgf"],
+        "lcgr": params["lcgr"],
+        "wb": params["wb"],
+        "track": params["track"],
+        "f_hang": params["f_hang"],
+        "r_hang": params["r_hang"],
+        "tire_d": params["tire_d"],
+        "tire_w": params["tire_w"],
+        "izz": params["izz"],
+        "fwd": params["fwd"],
+        "rwd": params["rwd"],
+        "awd": params["awd"],
+        "A": params["A"],
+        "B": params["B"],
+        "k": params["k"],
+        "L": params["L"],
+        "c": params["c"],
+        "init_x_pos": params["init_x_pos"],
+        "init_y_pos": params["init_y_pos"],
+        "striking": params["striking"],
+        "brake": 0.0,
+        "steer_ratio": 15.0
+    })
+    
+    # 添加缺失的属性
+    veh.isTrailer = False
+    veh.impact_points = [(2.0, 0.0, 0.0)]  # 撞击点 (x, y, 角度)
+    veh.edgeimpact = [([0.0, 0.0], [5.0, 0.0])]  # 被撞击边缘
+    veh.edgeimpact_points = veh.edgeimpact
+    
+    # 设置默认的驾驶员输入
+    end_time = 2.0
+    dt = 0.005
+    t = list(np.arange(0, end_time + dt, dt))
+    throttle = [0] * len(t)
+    brake = [0] * len(t)
+    steer = [0] * len(t)
+    veh.driver_input = pd.DataFrame.from_dict({
+        't': t, 'throttle': throttle, 'brake': brake, 'steer': steer
+    })
+    
+    return veh
+
+
+def generate_scene():
+    """
+    生成随机场景参数
+    :return: 场景参数字典
+    """
+    num_vehicles = 2  # 暂时限制为2辆车，确保撞击顺序正确
+    mu_friction = random.uniform(0.5, 0.8)
+    dt_step = random.uniform(0.001, 0.01)
+    
+    # 生成车辆
+    vehicles = []
+    vehicle_params_list = []
+    for i in range(num_vehicles):
+        params = generate_vehicle_params()
+        params["name"] = f"Vehicle_{i+1}"
+        params["striking"] = (i % 2 == 0)  # 交替设置为撞击/被撞击车辆
+        vehicle_params_list.append(params)
+        vehicles.append(create_vehicle(params))
+    
+    # 设置撞击顺序（只考虑前两辆车的撞击）
+    impact_order = [[0, 1]]  # 只定义一次撞击
+    
+    # 设置撞击参数
+    impc_inputs = {}
+    for i in range(len(impact_order)):
+        impc_inputs[i] = {
+            'vehicle_mu': mu_friction,
+            'cor': 0.1  # 默认恢复系数
+        }
+    
+    return {
+        "num_vehicles": num_vehicles,
+        "mu_friction": mu_friction,
+        "dt_step": dt_step,
+        "vehicles": vehicles,
+        "vehicle_params": vehicle_params_list,
+        "impact_order": impact_order,
+        "impc_inputs": impc_inputs
+    }
+
+
+def calculate_momentum_energy(vehicles, time_step='last'):
+    """
+    计算所有车辆的总动量和总能量
+    :param vehicles: Vehicle对象列表
+    :param time_step: 'first'或'last'，指定计算初始或最终状态
+    :return: (总动量x, 总动量y, 总动能)
+    """
+    total_momentum_x = 0.0
+    total_momentum_y = 0.0
+    total_energy = 0.0
+    
+    for veh in vehicles:
+        if time_step == 'first':
+            # 获取初始状态（t=0）的数据
+            state = veh.model.iloc[0]
+        else:
+            # 获取最后一个时间步的数据
+            state = veh.model.iloc[-1]
+        
+        # 转换单位：fps -> m/s
+        vx_mps = state['vx'] * 0.3048  # 1 ft/s = 0.3048 m/s
+        vy_mps = state['vy'] * 0.3048
+        
+        mass_kg = veh.weight / 2.20462  # lb -> kg
+        
+        # 计算动量
+        momentum_x = mass_kg * vx_mps
+        momentum_y = mass_kg * vy_mps
+        
+        # 计算动能
+        energy = 0.5 * mass_kg * (vx_mps**2 + vy_mps**2)
+        
+        total_momentum_x += momentum_x
+        total_momentum_y += momentum_y
+        total_energy += energy
+    
+    return total_momentum_x, total_momentum_y, total_energy
+
+
+def run_simulation(scene):
+    """
+    运行模拟并返回结果
+    :param scene: 场景参数字典
+    :return: 模拟结果字典
+    """
+    try:
+        # 创建Impact对象
+        impact = Impact(
+            name="Test_Scene",
+            endTime=2.0,  # 模拟时间2秒
+            impact_type="IMPC",
+            vehicle_list=scene["vehicles"],
+            impact_order=scene["impact_order"],
+            impc_inputs=scene["impc_inputs"],
+            user_sim_defaults={
+                'dt_motion': scene["dt_step"],
+                'mu_max': scene["mu_friction"],
+                'alpha_max': 0.174533  # 10 degrees
+            }
+        )
+        
+        # 运行模拟
+        impact.simulate(show_results=False)
+        
+        # 计算碰撞前后的动量和能量
+        # 初始状态为t=0，碰撞后为最后一个时间步
+        
+        # 计算碰撞前的总动量和能量 (t=0)
+        pre_momentum_x, pre_momentum_y, pre_energy = calculate_momentum_energy(impact.vehicles, time_step='first')
+        
+        # 计算碰撞后的总动量和能量 (最后一个时间步)
+        post_momentum_x, post_momentum_y, post_energy = calculate_momentum_energy(impact.vehicles, time_step='last')
+        
+        return {
+            "success": True,
+            "pre_momentum_x": pre_momentum_x,
+            "pre_momentum_y": pre_momentum_y,
+            "pre_energy": pre_energy,
+            "post_momentum_x": post_momentum_x,
+            "post_momentum_y": post_momentum_y,
+            "post_energy": post_energy,
+            "scene_params": scene,
+            "impact_obj": impact
+        }
+        
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e),
+            "scene_params": scene
+        }
+
+
+def check_conservation(results, mom_threshold=1.0, energy_threshold=5.0):
+    """
+    检查动量和能量守恒
+    :param results: 模拟结果字典
+    :param mom_threshold: 动量误差阈值 (%)
+    :param energy_threshold: 能量误差阈值 (%)
+    :return: (动量误差%, 能量误差%, 是否通过)
+    """
+    if not results["success"]:
+        return (100.0, 100.0, False)
+    
+    # 计算动量变化
+    pre_mom_total = np.sqrt(results["pre_momentum_x"]**2 + results["pre_momentum_y"]**2)
+    post_mom_total = np.sqrt(results["post_momentum_x"]**2 + results["post_momentum_y"]**2)
+    
+    if pre_mom_total == 0:
+        mom_error = 0.0
+    else:
+        mom_error = abs((post_mom_total - pre_mom_total) / pre_mom_total) * 100
+    
+    # 计算能量变化
+    pre_energy = results["pre_energy"]
+    post_energy = results["post_energy"]
+    
+    if pre_energy == 0:
+        energy_error = 0.0
+    else:
+        energy_error = abs((post_energy - pre_energy) / pre_energy) * 100
+    
+    # 检查是否通过
+    passed = (mom_error < mom_threshold) and (energy_error < energy_threshold)
+    
+    return (mom_error, energy_error, passed)
+
+
+def main():
+    """
+    主函数：运行3个随机场景测试
+    """
+    print("开始运行3个随机场景测试...")
+    
+    passed_count = 0
+    failed_cases = []
+    
+    for seed in range(3):
+        print(f"\n测试第 {seed+1} 个场景...")
+        
+        # 设置随机种子以确保可重复性
+        random.seed(seed)
+        np.random.seed(seed)
+        
+        # 生成场景
+        scene = generate_scene()
+        
+        # 运行模拟
+        results = run_simulation(scene)
+        
+        # 检查守恒
+        if results["success"]:
+            mom_error, energy_error, passed = check_conservation(results)
+            
+            print(f"  动量误差: {mom_error:.2f}%, 能量误差: {energy_error:.2f}%")
+            
+            if passed:
+                passed_count += 1
+            else:
+                # 记录失败案例
+                failed_case = {
+                    "seed": seed,
+                    "num_vehicles": scene["num_vehicles"],
+                    "mu_friction": scene["mu_friction"],
+                    "dt_step": scene["dt_step"],
+                    "vehicle_params": [vp for vp in scene["vehicle_params"]],
+                    "mom_error": mom_error,
+                    "energy_error": energy_error
+                }
+                
+                # 分析可能的原因
+                reasons = []
+                if scene["dt_step"] > 0.005:
+                    reasons.append("步长偏大，导致动量计算精度不足")
+                if scene["mu_friction"] > 0.7:
+                    reasons.append("摩擦系数较大，能量损耗较多")
+                if abs(mom_error) > 2.0:
+                    reasons.append("动量守恒误差较大，可能是撞击模型参数不准确")
+                if abs(energy_error) > 10.0:
+                    reasons.append("能量守恒误差较大，可能是碰撞参数或摩擦模型需要调整")
+                
+                # 添加原因到失败案例
+                failed_case["failure_reasons"] = reasons
+                
+                failed_cases.append(failed_case)
+                
+                print(f"  失败原因: {', '.join(reasons) if reasons else '未知'}")
+        else:
+            print(f"  模拟失败: {results['error']}")
+    
+    print(f"\n" + "="*50)
+    print(f"测试完成: {passed_count} / 3 通过")
+    print("="*50)
+    
+    # 输出失败案例
+    if failed_cases:
+        print(f"\n失败案例 ({len(failed_cases)} 个):")
+        for i, case in enumerate(failed_cases):
+            print(f"\n案例 {i+1} - Seed: {case['seed']}")
+            print(f"  车辆数量: {case['num_vehicles']}")
+            print(f"  摩擦系数: {case['mu_friction']:.3f}")
+            print(f"  时间步长: {case['dt_step']:.4f} s")
+            print(f"  动量误差: {case['mom_error']:.2f}%")
+            print(f"  能量误差: {case['energy_error']:.2f}%")
+            
+            # 打印车辆参数摘要
+            print(f"  车辆参数:")
+            for j, vp in enumerate(case['vehicle_params']):
+                print(f"    车辆 {j+1}: 质量={vp['mass_kg']:.0f}kg, 速度={vp['vx_initial']/2.23694:.1f}m/s, 角度={vp['head_angle']:.0f}deg")
+            
+            # 打印失败原因
+            print(f"  失败原因: {', '.join(case['failure_reasons']) if case['failure_reasons'] else '未知'}")
+    
+    # 基于测试结果的改进建议
+    print(f"\n" + "="*50)
+    print("改进建议")
+    print("="*50)
+    print("1. 增加模拟时间并优化时间步长：")
+    print("   目前模拟时间仅为2秒，部分碰撞场景可能需要更长时间来完整模拟运动过程。")
+    print("   建议将模拟时间增加到5秒，并将时间步长固定为0.001秒，以提高计算精度。")
+    print("   可在run_simulation函数中修改endTime参数和user_sim_defaults中的dt_motion参数。")
+    print("")
+    print("2. 优化车辆碰撞参数设置：")
+    print("   目前使用的碰撞参数（A、B、k、L等）为固定默认值，可能无法准确模拟不同类型车辆的碰撞特性。")
+    print("   建议根据实际车辆类型（如轿车、卡车）调整这些参数，或从碰撞数据库中获取更真实的参数值。")
+    print("")
+    print("3. 增强动量和能量守恒的计算精度：")
+    print("   目前的动量和能量计算在单位转换上可能存在误差，建议统一使用国际单位制进行计算。")
+    print("   同时，可以考虑在计算中使用更精确的积分方法，如梯形积分的高阶改进方法。")
+    
+    # 给出改进建议
+    print(f"\n" + "="*50)
+    print("改进建议:")
+    print("1. 减小时间步长至0.005s以下，提高模拟精度")
+    print("2. 对于多车辆场景(>3辆)，优化撞击顺序定义")
+    print("3. 根据实际车辆类型调整碰撞参数(A, B, k值)")
+    print("="*50)
+
+
+if __name__ == "__main__":
+    main()
